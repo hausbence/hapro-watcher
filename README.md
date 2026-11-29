@@ -8,7 +8,7 @@ Checks the searches defined in `config.json` every 30 minutes and sends a push n
 3. Go to the Actions tab → "HardverApró watcher" → Run workflow. The first run only saves the current listings and sends no notifications.
 
 ## Filters (`config.json`)
-- `include`: regex the listing title must match (for PS5: `pro`)
+- `include`: regex the listing title must match (set to `null` to match every title)
 - `exclude`: regex that rejects a title (wanted ads, repair services, etc.; the patterns are Hungarian)
 - `min_price` / `max_price`: in HUF. Listings without a numeric price (wanted or trade ads) are always skipped.
 
