@@ -1,8 +1,8 @@
 name: HardverApró watcher
 
 on:
-  schedule:
-    - cron: "7,37 * * * *"   # every 30 minutes, offset to avoid the top-of-the-hour rush
+  # Triggered every 30 minutes by an external scheduler through the workflow_dispatch API.
+  # GitHub's own schedule trigger ran only a few times a day.
   workflow_dispatch:
 
 permissions:
