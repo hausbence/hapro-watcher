@@ -5,13 +5,15 @@ Használat:
   NTFY_TOPIC=titkos-topic python watcher.py          # éles futás
   python watcher.py --dry-run                         # nem küld, nem ment
 """
-import argparse, html, json, os, re, sys, time, urllib.request
+import argparse, html, json, os, re, sys, time, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "config.json")
 STATE = os.path.join(HERE, "seen.json")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 MAX_SEEN = 600
+NOTIFY_WAITS = (10, 30)  # várakozás (mp) az ntfy újrapróbálások előtt
+MAX_WAIT = 60            # ennél tovább egy futáson belül nem várunk
 
 
 def fetch(url, tries=3):
@@ -76,7 +78,26 @@ def notify(topic, name, it):
         "priority": 4,
     }).encode()
     req = urllib.request.Request("https://ntfy.sh/", data=body, headers={"Content-Type": "application/json"})
-    urllib.request.urlopen(req, timeout=30).read()
+    for attempt in range(len(NOTIFY_WAITS) + 1):
+        try:
+            urllib.request.urlopen(req, timeout=30).read()
+            return True
+        except urllib.error.HTTPError as e:
+            error, retry_after = e, e.headers.get("Retry-After")
+            retryable = e.code == 429 or e.code >= 500
+        except OSError as e:  # hálózati hiba, időtúllépés
+            error, retry_after, retryable = e, None, True
+        print(f"  ntfy hiba ({attempt + 1}/{len(NOTIFY_WAITS) + 1}): {error}", file=sys.stderr)
+        if not retryable or attempt == len(NOTIFY_WAITS):
+            break
+        wait = NOTIFY_WAITS[attempt]
+        if retry_after and retry_after.isdigit():
+            if int(retry_after) > MAX_WAIT:
+                print(f"  ntfy: Retry-After {retry_after} mp, a következő futás próbálja újra", file=sys.stderr)
+                break
+            wait = max(wait, int(retry_after))
+        time.sleep(wait)
+    return False
 
 
 def main():
@@ -90,6 +111,7 @@ def main():
     cfg = json.load(open(CONFIG, encoding="utf-8"))
     state = json.load(open(STATE, encoding="utf-8")) if os.path.exists(STATE) else {}
     failed = False
+    ntfy_down = False
 
     for i, s in enumerate(cfg["searches"]):
         if i:
@@ -111,13 +133,19 @@ def main():
         hits = [it for it in new if matches(it, s)]
         print(f"  {len(items)} hirdetés, {len(new)} új, {len(hits)} releváns" + (" (első futás: csak mentés)" if first_run else ""))
 
+        unsent = set()
         for it in reversed(hits):  # régebbi előbb
             print(f"  -> {it['price_txt']} | {it['title']} | {it['url']}")
             if not first_run and not args.dry_run:
-                notify(topic, name, it)
+                # ha egy küldés végleg elbukott, ebben a futásban nem próbálkozunk tovább
+                if ntfy_down or not notify(topic, name, it):
+                    ntfy_down = failed = True
+                    unsent.add(it["id"])
+        if unsent:
+            print(f"  HIBA: {len(unsent)} értesítés nem ment el, a következő futás újrapróbálja", file=sys.stderr)
 
-        # minden új ID-t eltárolunk (nem releváns is), hogy ne jöjjön elő újra
-        state[name] = ([it["id"] for it in new] + seen)[:MAX_SEEN]
+        # minden új ID-t eltárolunk (nem releváns is), kivéve az el nem küldötteket
+        state[name] = ([it["id"] for it in new if it["id"] not in unsent] + seen)[:MAX_SEEN]
 
     if not args.dry_run:
         json.dump(state, open(STATE, "w", encoding="utf-8"), indent=1)
